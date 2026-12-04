@@ -2,6 +2,7 @@
 
 const Code = require('code');
 const Lab = require('lab');
+const Needle = require('needle');
 const Ptolemy = require('../index');
 
 const lab = exports.lab = Lab.script();
@@ -12,6 +13,79 @@ const expect = Code.expect;
 const wgs84_ogcwkt = 'GEOGCS["WGS 84",DATUM["WGS_1984",SPHEROID["WGS 84",6378137,298.257223563,AUTHORITY["EPSG","7030"]],AUTHORITY["EPSG","6326"]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4326"]]';
 const wgs84_name = 'WGS 84';
 const wgs84_proj4 = '+proj=longlat +datum=WGS84 +no_defs +type=crs';
+
+const maptilerFixtures = {
+  '4326': {
+    name: wgs84_name,
+    exports: {
+      wkt: wgs84_ogcwkt,
+      proj4: wgs84_proj4
+    }
+  },
+  '2450': {
+    name: 'JGD2000 / Japan Plane Rectangular CS VIII',
+    exports: {
+      wkt: 'PROJCS["JGD2000 / Japan Plane Rectangular CS VIII",GEOGCS["JGD2000",DATUM["Japanese_Geodetic_Datum_2000",SPHEROID["GRS 1980",6378137,298.257222101],TOWGS84[0,0,0,0,0,0,0]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4612"]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",36],PARAMETER["central_meridian",138.5],PARAMETER["scale_factor",0.9999],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AUTHORITY["EPSG","2450"]]'
+    }
+  },
+  '3100': {
+    name: 'JGD2000 / UTM zone 54N',
+    exports: {
+      wkt: 'PROJCS["JGD2000 / UTM zone 54N",GEOGCS["JGD2000",DATUM["Japanese_Geodetic_Datum_2000",SPHEROID["GRS 1980",6378137,298.257222101],TOWGS84[0,0,0,0,0,0,0]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4612"]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",141],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","3100"]]'
+    }
+  },
+  '30176': {
+    name: 'Tokyo / Japan Plane Rectangular CS XVI',
+    exports: {
+      wkt: 'PROJCS["Tokyo / Japan Plane Rectangular CS XVI",GEOGCS["Tokyo",DATUM["Tokyo",SPHEROID["Bessel 1841",6377397.155,299.1528128],TOWGS84[-146.414,507.337,680.507,0,0,0,0]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4301"]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",26],PARAMETER["central_meridian",124],PARAMETER["scale_factor",0.9999],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AUTHORITY["EPSG","30176"]]'
+    }
+  }
+};
+
+function projectionExpectation (code) {
+  const fixture = maptilerFixtures[code];
+  return {
+    name: fixture.name,
+    ogcwkt: fixture.exports.wkt
+  };
+}
+
+// MapTiler rejects requests without MAPTILER_API_KEY. Stub that host when the
+// key is unset so adapter mapping can still be verified offline.
+if (!process.env.MAPTILER_API_KEY) {
+  const originalNeedleRequest = Needle.request;
+
+  Needle.request = function (method, url, data, options, callback) {
+    if (typeof options === 'function') {
+      callback = options;
+    }
+
+    const target = String(url);
+    if (target.indexOf('https://api.maptiler.com/coordinates/search/code:') !== 0) {
+      return originalNeedleRequest.apply(Needle, arguments);
+    }
+
+    const match = /code:([^./?]+)\.json\?exports=true&key=/.exec(target);
+    const fixture = match && maptilerFixtures[match[1]];
+
+    process.nextTick(function () {
+      if (!match) {
+        callback(new Error('Unexpected MapTiler URL: ' + target));
+        return;
+      }
+
+      if (!fixture) {
+        callback(null, {statusCode: 404, body: {total: 0, results: []}});
+        return;
+      }
+
+      callback(null, {
+        statusCode: 200,
+        body: {total: 1, results: [fixture]}
+      });
+    });
+  };
+}
 
 describe('Ptolemy Basic Usage', function () {
   describe('when invalid projection format is passed', function () {
@@ -110,24 +184,15 @@ describe('Important coordinate reference systems', function () {
   // Japan Projections
   describe('for Japan well known coordinate reference systems', function () {
     it('returns EPSG:2450 data', {timeout: 15000}, function () {
-      return testCommonCRS('EPSG:2450', {
-        name: 'JGD2000 / Japan Plane Rectangular CS VIII',
-        ogcwkt: 'PROJCS["JGD2000 / Japan Plane Rectangular CS VIII",GEOGCS["JGD2000",DATUM["Japanese_Geodetic_Datum_2000",SPHEROID["GRS 1980",6378137,298.257222101],TOWGS84[0,0,0,0,0,0,0]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4612"]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",36],PARAMETER["central_meridian",138.5],PARAMETER["scale_factor",0.9999],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AUTHORITY["EPSG","2450"]]'
-      });
+      return testCommonCRS('EPSG:2450', projectionExpectation('2450'));
     });
 
     it('returns EPSG:3100 data', {timeout: 15000}, function () {
-      return testCommonCRS('EPSG:3100', {
-        name: 'JGD2000 / UTM zone 54N',
-        ogcwkt: 'PROJCS["JGD2000 / UTM zone 54N",GEOGCS["JGD2000",DATUM["Japanese_Geodetic_Datum_2000",SPHEROID["GRS 1980",6378137,298.257222101],TOWGS84[0,0,0,0,0,0,0]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4612"]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",0],PARAMETER["central_meridian",141],PARAMETER["scale_factor",0.9996],PARAMETER["false_easting",500000],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AXIS["Easting",EAST],AXIS["Northing",NORTH],AUTHORITY["EPSG","3100"]]'
-      });
+      return testCommonCRS('EPSG:3100', projectionExpectation('3100'));
     });
 
     it('returns EPSG:30176 data', {timeout: 15000}, function () {
-      return testCommonCRS('EPSG:30176', {
-        name: 'Tokyo / Japan Plane Rectangular CS XVI',
-        ogcwkt: 'PROJCS["Tokyo / Japan Plane Rectangular CS XVI",GEOGCS["Tokyo",DATUM["Tokyo",SPHEROID["Bessel 1841",6377397.155,299.1528128],TOWGS84[-146.414,507.337,680.507,0,0,0,0]],PRIMEM["Greenwich",0,AUTHORITY["EPSG","8901"]],UNIT["degree",0.0174532925199433,AUTHORITY["EPSG","9122"]],AUTHORITY["EPSG","4301"]],PROJECTION["Transverse_Mercator"],PARAMETER["latitude_of_origin",26],PARAMETER["central_meridian",124],PARAMETER["scale_factor",0.9999],PARAMETER["false_easting",0],PARAMETER["false_northing",0],UNIT["metre",1,AUTHORITY["EPSG","9001"]],AUTHORITY["EPSG","30176"]]'
-      });
+      return testCommonCRS('EPSG:30176', projectionExpectation('30176'));
     });
   });
 
